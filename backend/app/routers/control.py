@@ -14,6 +14,7 @@ from app.services.classifier import clasificar_tema, generar_propuesta_contenido
 from app.services.youtube_metadata import obtener_metadata_youtube
 from app.services.databricks_uploader import guardar_en_volume
 from app.services.news_search import buscar_notas_similares
+from app.services.shorts_proposals import generar_propuestas_shorts, transcripcion_a_texto
 
 router = APIRouter()
 
@@ -93,14 +94,15 @@ async def registrar_url(request: ControlRequest):
                 f"{propuesta_dict.get('descripcion', '')}\n\nCapítulos:\n{capitulos_texto}"
             )
 
+        # Si se usó recorte de rango, los timestamps de Whisper (y los que regresa GPT) son
+        # relativos al segmento recortado — hay que sumar el offset para ubicarlos en el
+        # video ORIGINAL (file_path sigue siendo el archivo completo).
+        offset_seg = _tiempo_a_segundos(request.inicio) if request.inicio else 0
+
         thumbnails = []
         momentos = propuesta_dict.get("momentos_clave") or []
         print(f"🔍 momentos_clave recibidos de GPT: {momentos}")
         if momentos:
-            # Si se usó recorte de rango, los timestamps que regresó GPT son relativos
-            # al segmento recortado — hay que sumar el offset para ubicar el frame
-            # correcto en el video ORIGINAL (file_path sigue siendo el archivo completo).
-            offset_seg = _tiempo_a_segundos(request.inicio) if request.inicio else 0
             thumb_dir = tempfile.mkdtemp(prefix="thumbnails_")
             for i, m in enumerate(momentos):
                 try:
@@ -123,6 +125,21 @@ async def registrar_url(request: ControlRequest):
         else:
             print("⚠️ GPT no regresó momentos_clave — no se generarán thumbnails.")
 
+        # Propuestas de shorts (1 a 10) con tiempos de inicio/fin ABSOLUTOS al video original.
+        # Si falla, no bloquea el resto de la propuesta.
+        propuestas_shorts = []
+        try:
+            propuestas_shorts = generar_propuestas_shorts(
+                resultado_transcripcion.get("segments"),
+                request.equipo,
+                request.texto_referencia,
+                analisis=propuesta_dict,
+                offset_seg=offset_seg,
+            )
+            print(f"🎬 Shorts propuestos: {len(propuestas_shorts)}")
+        except Exception as e:
+            print(f"❌ Error generando propuestas de shorts: {e}")
+
         propuesta = json.dumps(propuesta_dict, ensure_ascii=False)
         payload_transcripcion = {
             "video_id": video_id,
@@ -142,8 +159,12 @@ async def registrar_url(request: ControlRequest):
 
         registro["estatus"] = "completado"
         registro["video_id"] = video_id
-        registro["propuesta_contenido"] = propuesta  
+        registro["propuesta_contenido"] = propuesta
         registro["transcripcion"] = resultado_transcripcion["text"]
+        registro["transcripcion_txt"] = transcripcion_a_texto(
+            resultado_transcripcion.get("segments"), resultado_transcripcion["text"]
+        )
+        registro["shorts_propuestos"] = propuestas_shorts
         registro["thumbnails"] = thumbnails
         guardar_en_volume(registro, registro_id, tipo="control")
 

@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     google_credentials_path: str = "credentials.json"
     google_oauth_token_path: str = "token.json"
-    google_oauth_token_json: str = "" 
+    google_oauth_token_json: str = ""  # contenido crudo del token, usado en Railway
     google_drive_folder_id: str = ""
     google_sheet_id: str = ""
     downloads_path: str = "downloads"

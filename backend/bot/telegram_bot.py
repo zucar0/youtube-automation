@@ -4,6 +4,7 @@ import os
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from app.config import settings
+from app.services.shorts_proposals import enviar_transcripcion_y_shorts
 
 API_URL = "http://localhost:8000/api/control/"
 
@@ -149,6 +150,20 @@ async def manejar_mensaje(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                 await update.message.reply_photo(photo=foto, caption=caption)
                         except Exception as e:
                             print(f"❌ Error al enviar thumbnail: {e}")
+
+                # Al final del chat: transcripción en .txt + propuestas de shorts (mensaje aparte).
+                # Los tiempos de los shorts son absolutos respecto al video original.
+                try:
+                    await enviar_transcripcion_y_shorts(
+                        context.bot,
+                        update.effective_chat.id,
+                        resultado.get("transcripcion_txt") or resultado.get("transcripcion") or "",
+                        resultado.get("video_id") or "video",
+                        resultado.get("shorts_propuestos") or [],
+                    )
+                except Exception as e:
+                    print(f"❌ Error al enviar transcripción/shorts: {e}")
+                    await update.message.reply_text(f"⚠️ No pude enviar la transcripción o los shorts: {e}")
             except Exception as e:
                 print(f"❌ Error al formatear/enviar mensaje: {e}")
                 await update.message.reply_text(
