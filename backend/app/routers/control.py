@@ -16,6 +16,7 @@ from app.services.databricks_uploader import guardar_en_volume
 from app.services.news_search import buscar_notas_similares
 from app.services.shorts_proposals import (
     generar_propuestas_shorts, guardar_propuestas_shorts, transcripcion_a_texto,
+    guardar_transcripcion_txt,
 )
 from app.services.clips import generar_clips
 from app.services.shorts_metadata import agregar_metadata_shorts
@@ -75,6 +76,25 @@ async def registrar_url(request: ControlRequest):
         registro["estatus"] = "transcribiendo"
         guardar_en_volume(registro, registro_id, tipo="control")
         resultado_transcripcion = transcribe_video(file_path, inicio=request.inicio, fin=request.fin)
+
+        # Carpeta del video original y nombre base para los dos .txt.
+        carpeta_video = os.path.dirname(os.path.abspath(file_path))
+        nombre_txt = (resultado_descarga.get("title") or video_id)[:100]
+        if request.inicio or request.fin:
+            # Evita que dos rangos del mismo video se sobrescriban.
+            nombre_txt += f"_{request.inicio or 'inicio'}_{request.fin or 'final'}"
+
+        # Se guarda desde ahora para conservarla aunque falle un paso posterior.
+        transcripcion_txt_path = None
+        try:
+            transcripcion_txt_path = str(guardar_transcripcion_txt(
+                resultado_transcripcion.get("segments"), resultado_transcripcion["text"],
+                carpeta_video, nombre_txt,
+            ))
+            print(f"💾 Transcripción guardada en: {transcripcion_txt_path}")
+        except Exception as e:
+            print(f"❌ Error guardando la transcripción: {e}")
+
         tema_data = clasificar_tema(resultado_transcripcion["text"])
         notas_similares = await buscar_notas_similares(request.equipo, request.texto_referencia)
 
@@ -171,12 +191,8 @@ async def registrar_url(request: ControlRequest):
         # Guarda las propuestas junto al video original. Si falla, no bloquea el proceso.
         shorts_txt_path = None
         try:
-            nombre_shorts = (resultado_descarga.get("title") or video_id)[:100]
-            if request.inicio or request.fin:
-                # Evita que dos rangos del mismo video se sobrescriban.
-                nombre_shorts += f"_{request.inicio or 'inicio'}_{request.fin or 'final'}"
             shorts_txt_path = str(guardar_propuestas_shorts(
-                propuestas_shorts, os.path.dirname(os.path.abspath(file_path)), nombre_shorts
+                propuestas_shorts, carpeta_video, nombre_txt
             ))
             print(f"💾 Propuestas guardadas en: {shorts_txt_path}")
         except Exception as e:
@@ -211,6 +227,7 @@ async def registrar_url(request: ControlRequest):
         # Se agrega después de guardar: los shorts se entregan solo por Telegram, no a Databricks.
         registro["shorts_propuestos"] = propuestas_shorts
         registro["shorts_txt_path"] = shorts_txt_path
+        registro["transcripcion_txt_path"] = transcripcion_txt_path
 
     except Exception as e:
         registro["estatus"] = "error"
