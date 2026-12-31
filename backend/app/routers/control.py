@@ -14,7 +14,11 @@ from app.services.classifier import clasificar_tema, generar_propuesta_contenido
 from app.services.youtube_metadata import obtener_metadata_youtube
 from app.services.databricks_uploader import guardar_en_volume
 from app.services.news_search import buscar_notas_similares
-from app.services.shorts_proposals import generar_propuestas_shorts, transcripcion_a_texto
+from app.services.shorts_proposals import (
+    generar_propuestas_shorts, guardar_propuestas_shorts, transcripcion_a_texto,
+)
+from app.services.clips import generar_clips
+from app.services.shorts_metadata import agregar_metadata_shorts
 
 router = APIRouter()
 
@@ -140,6 +144,44 @@ async def registrar_url(request: ControlRequest):
         except Exception as e:
             print(f"❌ Error generando propuestas de shorts: {e}")
 
+        # Título, descripción, hashtags y etiquetas de cada short. Si falla, se cortan igual.
+        try:
+            propuestas_shorts = agregar_metadata_shorts(
+                propuestas_shorts,
+                resultado_transcripcion.get("segments"),
+                request.equipo,
+                request.texto_referencia,
+                offset_seg=offset_seg,
+            )
+            con_metadata = sum(1 for p in propuestas_shorts if p.get("titulo"))
+            print(f"📝 Metadata generada: {con_metadata}/{len(propuestas_shorts)}")
+        except Exception as e:
+            print(f"❌ Error generando metadata de los shorts: {e}")
+
+        # Corte de los clips en formato original. Si falla, se entregan solo los tiempos.
+        try:
+            propuestas_shorts = generar_clips(
+                file_path, propuestas_shorts, resultado_descarga.get("title") or video_id
+            )
+            cortados = sum(1 for p in propuestas_shorts if p.get("clip_path"))
+            print(f"✂️ Clips cortados: {cortados}/{len(propuestas_shorts)}")
+        except Exception as e:
+            print(f"❌ Error cortando los clips: {e}")
+
+        # Guarda las propuestas junto al video original. Si falla, no bloquea el proceso.
+        shorts_txt_path = None
+        try:
+            nombre_shorts = (resultado_descarga.get("title") or video_id)[:100]
+            if request.inicio or request.fin:
+                # Evita que dos rangos del mismo video se sobrescriban.
+                nombre_shorts += f"_{request.inicio or 'inicio'}_{request.fin or 'final'}"
+            shorts_txt_path = str(guardar_propuestas_shorts(
+                propuestas_shorts, os.path.dirname(os.path.abspath(file_path)), nombre_shorts
+            ))
+            print(f"💾 Propuestas guardadas en: {shorts_txt_path}")
+        except Exception as e:
+            print(f"❌ Error guardando las propuestas de shorts: {e}")
+
         propuesta = json.dumps(propuesta_dict, ensure_ascii=False)
         payload_transcripcion = {
             "video_id": video_id,
@@ -164,9 +206,11 @@ async def registrar_url(request: ControlRequest):
         registro["transcripcion_txt"] = transcripcion_a_texto(
             resultado_transcripcion.get("segments"), resultado_transcripcion["text"]
         )
-        registro["shorts_propuestos"] = propuestas_shorts
         registro["thumbnails"] = thumbnails
         guardar_en_volume(registro, registro_id, tipo="control")
+        # Se agrega después de guardar: los shorts se entregan solo por Telegram, no a Databricks.
+        registro["shorts_propuestos"] = propuestas_shorts
+        registro["shorts_txt_path"] = shorts_txt_path
 
     except Exception as e:
         registro["estatus"] = "error"

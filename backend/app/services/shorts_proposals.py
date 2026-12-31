@@ -7,6 +7,8 @@ Uso (ver app/routers/control.py y bot/telegram_bot.py):
     texto = transcripcion_a_texto(segments, texto_completo)
     propuestas = generar_propuestas_shorts(segments, equipo, contexto,
                                            analisis=propuesta_dict, offset_seg=offset_seg)
+    # carpeta_source: carpeta source del video en proceso
+    guardar_propuestas_shorts(propuestas, carpeta_source, nombre_base)
 
     # Bot (telegram_bot.py)
     await enviar_transcripcion_y_shorts(context.bot, chat_id, texto, nombre_base, propuestas)
@@ -29,8 +31,8 @@ from app.services.classifier import client
 
 logger = logging.getLogger(__name__)
 
-DURACION_MIN_SEG = 20
-DURACION_MAX_SEG = 59
+DURACION_MIN_SEG = 40
+DURACION_MAX_SEG = 90
 MAX_PROPUESTAS = 10
 PADDING_SEG = 0.5               # holgura a cada lado del corte (Whisper base es impreciso)
 MAX_CHARS_POR_LLAMADA = 150_000  # ~40k tokens; transmisiones más largas se procesan por bloques
@@ -119,7 +121,7 @@ def _pedir_candidatos(bloque: list[tuple[int, dict]], cantidad: int, equipo: str
 
     system = (
         "Eres editor de shorts de YouTube para un canal de fútbol mexicano "
-        f"enfocado en {equipo}. Recibes la transcripción de una transmisión, donde cada línea tiene "
+        f"enfocado en el equipo {equipo}. Recibes la transcripción de una transmisión, donde cada línea tiene "
         "el formato [id|tiempo] texto. Elige los momentos con mayor potencial viral para un short "
         f"vertical de entre {dur_min} y {dur_max} segundos.\n\n"
         "Criterios: gancho en los primeros segundos, emoción (gol, polémica, declaración fuerte, "
@@ -274,6 +276,18 @@ def formatear_propuestas_telegram(propuestas: list[dict]) -> str:
             lineas.append(f"   💡 {p['razon']}")
         lineas.append("")
     return "\n".join(lineas).rstrip()
+
+
+def guardar_propuestas_shorts(propuestas: list[dict], carpeta_source: str | Path,
+                              nombre_base: str) -> Path:
+    """Guarda las propuestas como .txt en la carpeta source del video en proceso."""
+    carpeta = Path(carpeta_source)
+    if not carpeta.is_dir():
+        # No se crea: una ruta equivocada debe notarse, no generar una carpeta suelta.
+        raise FileNotFoundError(f"No existe la carpeta source del video: {carpeta}")
+    ruta = carpeta / f"{_nombre_seguro(nombre_base)}_shorts.txt"
+    ruta.write_text(formatear_propuestas_telegram(propuestas) + "\n", encoding="utf-8")
+    return ruta
 
 
 def _dividir_mensaje(texto: str, limite: int = LIMITE_TELEGRAM) -> list[str]:

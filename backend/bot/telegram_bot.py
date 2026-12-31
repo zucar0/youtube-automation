@@ -5,6 +5,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from app.config import settings
 from app.services.shorts_proposals import enviar_transcripcion_y_shorts
+from app.services.clips import enviar_clips
 
 API_URL = "http://localhost:8000/api/control/"
 
@@ -164,6 +165,17 @@ async def manejar_mensaje(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception as e:
                     print(f"❌ Error al enviar transcripción/shorts: {e}")
                     await update.message.reply_text(f"⚠️ No pude enviar la transcripción o los shorts: {e}")
+
+                # Clips ya cortados, en el mismo orden que la lista de propuestas.
+                try:
+                    await enviar_clips(
+                        context.bot,
+                        update.effective_chat.id,
+                        resultado.get("shorts_propuestos") or [],
+                    )
+                except Exception as e:
+                    print(f"❌ Error al enviar los clips: {e}")
+                    await update.message.reply_text(f"⚠️ No pude enviar los clips: {e}")
             except Exception as e:
                 print(f"❌ Error al formatear/enviar mensaje: {e}")
                 await update.message.reply_text(
